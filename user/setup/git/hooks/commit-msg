@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SETUP: Import shared utilities
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../lib/utils.sh"
+
+# IO: Read first non-comment line of commit message
+header=""
+[[ -n "${1:-}" && -r "$1" ]] && header="$(awk '!/^[[:space:]]*(#|$)/ { print; exit }' "$1")"
+
+# LOGIC: Skip validation for automatically generated git commits
+if [[ "$header" =~ ^(fixup|squash|amend)\! ]]; then
+	exit 0
+fi
+
+# SETUP: Initialize validation state
+errors=0
+
+# LOGIC: Validate maximum header length
+if [[ ${#header} -gt 100 ]]; then
+	log_error "header must not be longer than 100 characters, found ${#header} [header-max-length]"
+	errors=$((errors + 1))
+fi
+
+# LOGIC: Parse and validate commit structure
+if [[ "$header" != *":"* ]]; then
+	log_error "type may not be empty [type-empty]"
+	log_error "subject may not be empty [subject-empty]"
+	errors=$((errors + 2))
+elif [[ "$header" != *": "* ]]; then
+	log_error "colon must be followed by a space [header-spacing]"
+	errors=$((errors + 1))
+else
+	type_and_scope="${header%%:*}"
+	subject="${header#*: }"
+	type="${type_and_scope%%(*}"
+	type="${type%!}"
+
+	# LOGIC: Validate commit type
+	if [[ -z "$type" || "$type" =~ ^[[:space:]]+$ ]]; then
+		log_error "type may not be empty [type-empty]"
+		errors=$((errors + 1))
+	else
+		if [[ "$type" =~ [A-Z] ]]; then
+			log_error "type must be lower case [type-case]"
+			errors=$((errors + 1))
+		fi
+		if [[ ! "$type" =~ ^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)$ ]]; then
+			log_error "type must be one of [build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test] [type-enum]"
+			errors=$((errors + 1))
+		fi
+	fi
+
+	# LOGIC: Validate commit subject
+	if [[ -z "$subject" || "$subject" =~ ^[[:space:]]+$ ]]; then
+		log_error "subject may not be empty [subject-empty]"
+		errors=$((errors + 1))
+	else
+		if [[ "$subject" =~ ^[A-Z] ]]; then
+			log_error "subject must not be sentence-case [subject-case]"
+			errors=$((errors + 1))
+		fi
+		if [[ "$subject" =~ \.$ ]]; then
+			log_error "subject may not end with full stop [subject-full-stop]"
+			errors=$((errors + 1))
+		fi
+	fi
+fi
+
+# WRAP: Stop commit process on validation failure
+if [[ $errors -gt 0 ]]; then
+	printf "\n" >&2
+	log_error "Found $errors problems, commit aborted"
+	exit 1
+fi

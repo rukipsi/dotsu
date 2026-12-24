@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SETUP: Import shared utilities
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/utils.sh"
+
+# SETUP: Define configurable parameters
+readonly OUT_DIR=".exclude"
+readonly OUT_FILE="CONTEXT.md"
+
+# LOGIC: Prevent execution as the root user
+deny_root
+
+# LOGIC: Resolve IDE syntax tag from filename or shebang
+get_lang() {
+	local name="${1##*/}" line=""
+	name="${name%.example}"
+	case "$name" in
+	*.sh | *.bash | .bash* | .profile | bash.bashrc) echo "bash" ;;
+	*.conf | *.service | *.timer | *.rules | *.dirs | config | profile) echo "ini" ;;
+	.gitignore | ignore) echo "gitignore" ;;
+	*.*) echo "${name##*.}" ;;
+	*)
+		IFS= read -r line <"$1" || true
+		case "$line" in
+		*bash* | *sh*) echo "bash" ;;
+		*python*) echo "python" ;;
+		*lua*) echo "lua" ;;
+		*) echo "text" ;;
+		esac
+		;;
+	esac
+}
+
+# LOGIC: Validate and enter target directory
+target_dir="${1:-.}"
+[[ -d "$target_dir" ]] || {
+	log_error "Directory not found: $target_dir"
+	exit 1
+}
+cd "$target_dir"
+
+out_path="$OUT_DIR/$OUT_FILE"
+
+# IO: Collect non-ignored files from Git or filesystem
+declare -a raw_files=() all_files=() non_empty=() encodings=() text_files=()
+declare -A is_binary=()
+if git rev-parse --is-inside-work-tree &>/dev/null; then
+	mapfile -d '' -t raw_files < <(git ls-files -z --cached --others --exclude-standard | LC_ALL=C sort -zu)
+else
+	mapfile -d '' -t raw_files < <(find . -type d \( -name '.git' -o -name "$OUT_DIR" \) -prune -o -type f -print0 | sed -z 's|^\./||' | LC_ALL=C sort -zu)
+fi
+
+# LOGIC: Collect layout files and identify non-empty candidates
+for file in "${raw_files[@]}"; do
+	[[ -f "$file" && "$file" != "$out_path" ]] || continue
+	all_files+=("$file")
+	[[ -s "$file" ]] && non_empty+=("$file")
+done
+[[ ${#all_files[@]} -gt 0 ]] || {
+	log_warn "No files found in $PWD"
+	exit 0
+}
+
+# IO: Batch-detect binary files
+if ((${#non_empty[@]} > 0)); then
+	mapfile -t encodings < <(printf '%s\0' "${non_empty[@]}" | xargs -0 file -b --mime-encoding --)
+	for ((i = 0; i < ${#non_empty[@]}; i++)); do
+		[[ "${encodings[i]:-}" == "binary" ]] && is_binary["${non_empty[i]}"]=1
+	done
+fi
+
+for file in "${all_files[@]}"; do
+	[[ -v is_binary["$file"] ]] || text_files+=("$file")
+done
+
+# IO: Prepare scratch output directory
+mkdir -p "$OUT_DIR"
+
+# IO: Write header, layout tree, and file blocks
+{
+	printf '# Project: %s\n\n## Layout\n\n````text\n' "${PWD##*/}"
+	printf '%s\n' "${all_files[@]}" | awk -F/ '
+	{
+		cur = ""
+		for (i = 1; i <= NF; i++) {
+			nd = (cur == "" ? $i : cur "/" $i)
+			if (!(nd in seen)) {
+				seen[nd] = 1; is_dir[nd] = (i < NF); lbl[nd] = $i (i < NF ? "/" : "")
+				ch[cur, ++cnt[cur]] = nd
+			}
+			cur = nd
+		}
+	}
+	function draw(p, pre,    i, n, nd, last) {
+		n = cnt[p]
+		for (i = 1; i <= n; i++) {
+			nd = ch[p, i]; last = (i == n)
+			print pre (last ? "└─ " : "├─ ") lbl[nd]
+			if (is_dir[nd]) draw(nd, pre (last ? "   " : "│  "))
+		}
+	}
+	END { draw("", "") }'
+	printf '````\n'
+
+	for file in "${text_files[@]}"; do
+		lang="$(get_lang "$file")"
+		printf '\n## `%s`\n\n````%s\n' "$file" "$lang"
+		awk '1' <"$file"
+		printf '````\n'
+	done
+} >"$out_path"
+
+# LOG: Print completion status
+log_success "Generated $out_path (${#all_files[@]} files)"

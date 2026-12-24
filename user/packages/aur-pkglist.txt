@@ -1,7 +1,2 @@
-antigravity-ide
-mediatek-mt7927-dkms
-notion-app-electron
-proton-pass-bin
-seanime-bin
-spotify
+mt7927-bt-firmware
 zen-browser-bin

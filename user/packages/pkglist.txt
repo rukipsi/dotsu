@@ -2,14 +2,11 @@ anki
 blender
 ddcutil
 discord
-hyprlauncher
 imv
 mpv
 nodejs
 npm
 obsidian
 openrgb
-qbittorrent
 rust
-shfmt
-yazi
+sqlite

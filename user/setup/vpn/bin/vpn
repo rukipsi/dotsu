@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SETUP: Import shared utilities
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../lib/utils.sh"
+
+# SETUP: Define configurable parameters
+readonly NODE="tokyo"
+
+# LOGIC: Prevent execution as the root user
+deny_root
+
+# UI: Send desktop notification when inside Wayland session
+notify() {
+	local urgency="${1:-normal}" body="$2"
+	if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v notify-send &>/dev/null; then
+		notify-send -u "$urgency" -i network-vpn "VPN" "$body" 2>/dev/null || true
+	fi
+}
+
+# LOGIC: Wait for tailscaled, network route, and Wayland D-Bus environment
+wait_for_ready() {
+	local i status_json
+
+	for ((i = 0; i < 60; i++)); do
+		[[ -n "$(ip -4 route show default 2>/dev/null)" || -n "$(ip -6 route show default 2>/dev/null)" ]] && break
+		sleep 0.5
+	done
+
+	for ((i = 0; i < 30; i++)); do
+		status_json="$(tailscale status --peers=false --json 2>/dev/null || true)"
+		if [[ -n "$status_json" ]]; then
+			if [[ ! "$status_json" =~ \"BackendState\":[[:space:]]*\"(NoState|Starting)\" ]] || \
+			   [[ ! "$status_json" =~ \"HaveNodeKey\":[[:space:]]*true ]]; then
+				break
+			fi
+		fi
+		sleep 0.5
+	done
+
+	if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+		for ((i = 0; i < 10; i++)); do
+			[[ $'\n'"$(systemctl --user show-environment 2>/dev/null)" == *$'\nWAYLAND_DISPLAY='* ]] && break
+			sleep 0.5
+		done
+	fi
+}
+
+# LOGIC: Connect to Tailscale and route traffic through exit node
+vpn_on() {
+	local node="${1:-$NODE}"
+	local wait_ready="${2:-false}"
+	local status_json="${3:-}"
+	local waited="${4:-false}"
+	local re_unauth='"BackendState":[[:space:]]*"(NeedsLogin|NeedsMachineAuth)"'
+	local re_nostate='"BackendState":[[:space:]]*"NoState"'
+	local re_haskey='"HaveNodeKey":[[:space:]]*true'
+	local re_running='"BackendState":[[:space:]]*"Running"'
+
+	[[ "$wait_ready" == true && "$waited" != true ]] && wait_for_ready
+	[[ -n "$status_json" ]] || status_json="$(tailscale status --peers=false --json 2>/dev/null || true)"
+
+	if [[ "$status_json" =~ $re_unauth ]] || [[ "$status_json" =~ $re_nostate && ! "$status_json" =~ $re_haskey ]]; then
+		notify "critical" "Tailscale requires authentication"
+		log_error "Tailscale is not authenticated. Run your vpn installer: $DOTSU_DIR/user/setup/vpn/install.sh"
+		exit 1
+	fi
+
+	if [[ "$status_json" =~ $re_nostate ]]; then
+		notify "critical" "Tailscale daemon is still initializing"
+		log_error "Tailscale backend is not ready yet (NoState)"
+		exit 1
+	fi
+
+	if [[ ! "$status_json" =~ $re_running ]]; then
+		if ! await "Starting Tailscale" tailscale up --timeout=60s; then
+			notify "critical" "Failed to start Tailscale"
+			exit 1
+		fi
+	fi
+
+	if [[ "$wait_ready" == true ]]; then
+		local i online=false
+		for ((i = 0; i < 40; i++)); do
+			status_json="$(tailscale status --peers=false --json 2>/dev/null || true)"
+			if [[ "$status_json" =~ \"Online\":[[:space:]]*true ]]; then
+				online=true
+				if tailscale set --exit-node="$node" --exit-node-allow-lan-access=true 2>/dev/null; then
+					notify "normal" "Connected via $node"
+					log_success "VPN enabled via $node"
+					return 0
+				fi
+			fi
+			sleep 0.5
+		done
+		if [[ "$online" != true ]]; then
+			notify "critical" "Timed out waiting for Tailscale connection"
+			log_error "Timed out waiting for Tailscale to come online"
+			exit 1
+		fi
+	fi
+
+	if ! await "Connecting to exit node ($node)" tailscale set --exit-node="$node" --exit-node-allow-lan-access=true; then
+		notify "critical" "Failed to connect via $node"
+		exit 1
+	fi
+
+	notify "normal" "Connected via $node"
+	log_success "VPN enabled via $node"
+}
+
+# LOGIC: Clear exit node and disconnect Tailscale
+vpn_off() {
+	if tailscale status --peers=false &>/dev/null; then
+		tailscale set --exit-node= --exit-node-allow-lan-access=false 2>/dev/null || true
+		await "Disconnecting Tailscale" tailscale down
+	fi
+	notify "low" "Disconnected"
+	log_success "VPN disabled"
+}
+
+# LOGIC: Toggle VPN connection state
+vpn_toggle() {
+	local node="${1:-$NODE}"
+	local wait_ready="${2:-false}"
+	local status_json
+	local re_running='"BackendState":[[:space:]]*"Running"'
+	local re_exit='"ExitNodeStatus":[[:space:]]*\{'
+
+	[[ "$wait_ready" == true ]] && wait_for_ready
+	status_json="$(tailscale status --peers=false --json 2>/dev/null || true)"
+
+	if [[ "$status_json" =~ $re_running && "$status_json" =~ $re_exit ]]; then
+		vpn_off
+	else
+		vpn_on "$node" "$wait_ready" "$status_json" true
+	fi
+}
+
+# UI: Dispatch subcommand
+wait_ready=false
+args=()
+for arg in "$@"; do
+	if [[ "$arg" == "--wait" ]]; then
+		wait_ready=true
+	else
+		args+=("$arg")
+	fi
+done
+
+cmd="${args[0]:-status}"
+node="${args[1]:-$NODE}"
+
+case "$cmd" in
+on | up)    vpn_on "$node" "$wait_ready" ;;
+off | down) vpn_off ;;
+toggle)     vpn_toggle "$node" "$wait_ready" ;;
+status)     tailscale status ;;
+*)
+	log_error "Usage: vpn [on [--wait] [node] | off | toggle [--wait] [node] | status]"
+	exit 1
+	;;
+esac

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SETUP: Import shared utilities
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../lib/utils.sh"
+
+# SETUP: Define configurable parameters
+readonly LABEL="BACKUP"
+readonly MOUNT_DIR="/mnt/backup"
+readonly -a BACKUP_DIRS=("ASSETS" "DOCUMENTS" "DOWNLOADS" "INBOX" "OBSIDIAN" "PROJECTS" "SCREENSHOTS" "SKILLS" "WORK")
+
+# LOGIC: Execute worker routine inside terminal session
+if [ "${1:-}" = "--worker" ]; then
+	log_info "Synchronizing directories for $HOSTNAME..."
+
+	# SETUP: Separate existing and missing directories
+	src_dirs=()
+	for d in "${BACKUP_DIRS[@]}"; do
+		if [[ -d "$HOME/$d" ]]; then
+			src_dirs+=("$HOME/$d")
+		else
+			log_warn "Skipping missing directory: $HOME/$d"
+		fi
+	done
+
+	# IO: Sync personal directories with real-time progress
+	if (( ${#src_dirs[@]} == 0 )); then
+		log_error "No valid backup directories found"
+		notify-send -u critical -i drive-harddisk "Automated Backup" "Backup failed (no source directories found)" 2>/dev/null || true
+	else
+		rc=0
+		rsync -ah --delete --outbuf=N --info=progress2 "${src_dirs[@]}" "$MOUNT_DIR/$HOSTNAME/" |
+			gawk 'BEGIN { RS = "\r|\n" }
+			{
+				sub(/^ +/, "")
+				if ($0 != "") printf "       %s\033[K%s", $0, RT
+				fflush()
+			}' || rc=$?
+		sync
+
+		# LOG: Print completion status and notify desktop
+		if [[ "$rc" -eq 0 ]]; then
+			log_success "Backup completed successfully"
+			notify-send -i drive-harddisk "Automated Backup" "Backup complete, unmounting drive in 10m..." 2>/dev/null || true
+		else
+			log_error "Backup failed (rsync exited with status $rc)"
+			notify-send -u critical -i drive-harddisk "Automated Backup" "Backup failed (exit $rc)" 2>/dev/null || true
+		fi
+	fi
+
+	# UI: Prompt for disk unmount with 10-minute timeout
+	if prompt_confirm "Unmount drive? [Auto-unmount in 10m]" "y" 600; then
+		log_info "Unmounting $MOUNT_DIR..."
+		sleep 1
+		exit 0
+	else
+		log_info "Drive retained at $MOUNT_DIR"
+		sleep 1.5
+		exit 10
+	fi
+fi
+
+# LOG: Print controller initialization
+log_info "Starting automated backup service..."
+
+# SETUP: Discover active Wayland and Hyprland session sockets
+sock_path=""
+for s in /run/user/[1-9]*/wayland-*; do
+	[[ -S "$s" ]] && {
+		sock_path="$s"
+		break
+	}
+done
+
+rt="${sock_path%/*}"
+shopt -s nullglob
+sig=("${rt:-/nonexistent}"/hypr/*)
+shopt -u nullglob
+
+# LOGIC: Verify active Hyprland session
+if [[ -z "$sock_path" || ! -d "${sig[0]:-}" ]]; then
+	log_warn "No active Hyprland session detected, skipping backup"
+	exit 0
+fi
+
+# SETUP: Resolve user session environment
+usr="$(stat -c '%U' "$sock_path")"
+s_name="${sock_path##*/}"
+h_sig="${sig[0]##*/}"
+
+# LOGIC: Await block device availability
+dev="/dev/disk/by-label/$LABEL"
+log_info "Waiting for device $dev..."
+for _ in {1..10}; do
+	[[ -e "$dev" ]] && break
+	sleep 0.5
+done
+[[ -e "$dev" ]] || {
+	log_error "Device with label '$LABEL' not found"
+	exit 1
+}
+
+# IO: Mount backup partition
+mkdir -p "$MOUNT_DIR"
+mountpoint -q "$MOUNT_DIR" || mount "$dev" "$MOUNT_DIR"
+mkdir -p "$MOUNT_DIR/$HOSTNAME"
+chown "$usr:$usr" "$MOUNT_DIR/$HOSTNAME"
+
+# IO: Launch foot terminal inside special workspace and await response
+set +e
+sudo -u "$usr" XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$s_name" HYPRLAND_INSTANCE_SIGNATURE="$h_sig" foot --app-id=console "$(readlink -f "${BASH_SOURCE[0]}")" --worker
+status=$?
+set -e
+
+# LOGIC: Process unmount decision
+if [[ "$status" -ne 10 ]]; then
+	log_info "Unmounting $MOUNT_DIR..."
+	sync
+	umount "$MOUNT_DIR" || true
+	log_success "Drive safely unmounted"
+else
+	log_info "Drive retained at $MOUNT_DIR"
+fi
