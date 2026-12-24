@@ -1,0 +1,13 @@
+# REF: https://wiki.archlinux.org/title/XDG_user_directories
+
+# SETUP: Define active user directories
+XDG_DOWNLOAD_DIR="$HOME/DOWNLOADS"
+XDG_DOCUMENTS_DIR="$HOME/.local/share/documents"
+
+# SETUP: Disable unused user directories
+XDG_DESKTOP_DIR="$HOME"
+XDG_MUSIC_DIR="$HOME"
+XDG_PICTURES_DIR="$HOME"
+XDG_PUBLICSHARE_DIR="$HOME"
+XDG_TEMPLATES_DIR="$HOME"
+XDG_VIDEOS_DIR="$HOME"

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# SETUP: Import shared utilities
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../lib/utils.sh"
+
+# SETUP: Define configurable parameters
+readonly TRASH_DIR="$HOME/.local/share/Trash"
+
+# LOGIC: Prevent execution as the root user
+deny_root
+
+# LOGIC: Decode percent-encoded URI paths
+urldecode() {
+	local s="${1//\\/\\\\}"
+	printf '%b' "${s//%/\\x}"
+}
+
+# LOGIC: Read Path attribute from .trashinfo file
+read_trash_path() {
+	local file="$1" key val
+	REPLY=""
+	while IFS='=' read -r key val; do
+		if [[ "$key" == "Path" ]]; then
+			REPLY="$val"
+			return 0
+		fi
+	done <"$file"
+}
+
+# UI: Render trashed items table
+trash_list() {
+	shopt -s nullglob
+	local -a info_files=("$TRASH_DIR/info/"*.trashinfo)
+	shopt -u nullglob
+
+	if ((${#info_files[@]} == 0)); then
+		log_info "Trash is empty"
+		return 0
+	fi
+
+	log_info "Trashed items:"
+	printf "       %-5s  %-20s  %s\n" "INDEX" "NAME" "PATH"
+
+	local idx=1 file base_name REPLY decoded_path item_name display_path
+	for file in "${info_files[@]}"; do
+		base_name="${file##*/}"
+		base_name="${base_name%.trashinfo}"
+		read_trash_path "$file"
+		decoded_path="$(urldecode "$REPLY")"
+
+		item_name="$base_name"
+		[[ -d "$TRASH_DIR/files/$base_name" ]] && item_name="$base_name/"
+		[[ ${#item_name} -gt 20 ]] && item_name="${item_name:0:17}..."
+
+		display_path="$decoded_path"
+		[[ "$decoded_path" == "$HOME"* ]] && display_path="~${decoded_path#"$HOME"}"
+		[[ ${#display_path} -gt 54 ]] && display_path="${display_path:0:51}..."
+
+		printf "       %-5s  %-20s  %s\n" "$idx" "$item_name" "$display_path"
+		idx=$((idx + 1))
+	done
+}
+
+# LOGIC: Restore individual items interactively
+trash_restore() {
+	shopt -s nullglob
+	local -a info_files=("$TRASH_DIR/info/"*.trashinfo)
+	shopt -u nullglob
+
+	if ((${#info_files[@]} == 0)); then
+		log_info "Trash is empty"
+		return 0
+	fi
+
+	trash_list
+
+	local restored_count=0
+
+	restore_item() {
+		local info="${info_files[$(($1 - 1))]}"
+		local base_name target_file REPLY dest_path
+
+		base_name="${info##*/}"
+		base_name="${base_name%.trashinfo}"
+		target_file="$TRASH_DIR/files/$base_name"
+
+		if [[ ! -e "$target_file" && ! -L "$target_file" ]]; then
+			log_warn "Missing payload for $base_name, skipping"
+			return 0
+		fi
+
+		read_trash_path "$info"
+		dest_path="$(urldecode "$REPLY")"
+		[[ "$dest_path" == /* ]] || dest_path="$HOME/$dest_path"
+
+		if [[ -e "$dest_path" || -L "$dest_path" ]]; then
+			if ! prompt_confirm "Destination exists ($dest_path). Overwrite?" "n"; then
+				log_warn "Skipped: $dest_path"
+				return 0
+			fi
+			rm -rf -- "$dest_path"
+		fi
+
+		mkdir -p "$(dirname "$dest_path")"
+		mv "$target_file" "$dest_path"
+		rm -f "$info"
+		log_success "Restored: $dest_path"
+		restored_count=$((restored_count + 1))
+	}
+
+	prompt_select "${#info_files[@]}" "Select items to restore" restore_item
+	unset -f restore_item
+
+	[[ $restored_count -gt 0 ]] && log_success "Trash restoration completed"
+}
+
+# LOGIC: Purge and recreate trash directory structure
+trash_empty() {
+	shopt -s nullglob dotglob
+	local -a trashed_files=("$TRASH_DIR/files/"*)
+	shopt -u nullglob dotglob
+
+	if ((${#trashed_files[@]} == 0)); then
+		log_info "Trash is already empty"
+		return 0
+	fi
+
+	if ! prompt_confirm "Permanently empty the trash?" "n"; then
+		log_info "Operation canceled"
+		return 0
+	fi
+
+	await "Emptying trash" rm -rf "$TRASH_DIR"/{files,info}
+	mkdir -p "$TRASH_DIR"/{files,info}
+	log_success "Trash emptied successfully"
+}
+
+# UI: Dispatch subcommand
+case "${1:-}" in
+"")
+	trash_list
+	;;
+restore | rs)
+	trash_restore
+	;;
+empty | clear)
+	trash_empty
+	;;
+*)
+	log_error "Usage: trash [restore | empty]"
+	exit 1
+	;;
+esac

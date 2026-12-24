@@ -1,0 +1,130 @@
+# REF: https://yazi-rs.github.io/docs/configuration/theme
+
+[app]
+overall = { bg = "#212427" }
+
+[mgr]
+cwd = { fg = "blue", bg = "#2c4776", bold = true }
+find_keyword = { fg = "yellow", bold = true }
+find_position = { fg = "magenta", bg = "#433f78", bold = true }
+symlink_target = { fg = "#6e7276", italic = true }
+marker_copied = { fg = "green", bg = "green" }
+marker_cut = { fg = "red", bg = "red" }
+marker_marked = { fg = "white", bg = "white" }
+marker_selected = { fg = "yellow", bg = "yellow" }
+count_copied = { fg = "green", bg = "#1b533e" }
+count_cut = { fg = "red", bg = "#6f303d" }
+count_selected = { fg = "yellow", bg = "#6a5032" }
+border_symbol = "│"
+border_style = { fg = "#0b0e10" }
+
+[indicator]
+parent = { bg = "#212427" }
+current = { fg = "black", bg = "#181b1e", bold = true }
+preview = { bg = "#212427" }
+padding = { open = "█", close = "█" }
+
+[tabs]
+active = { fg = "magenta", bg = "#433f78", bold = true }
+inactive = { fg = "black", bg = "#181b1e", bold = true }
+sep_inner = { open = "", close = "" }
+sep_outer = { open = "", close = "" }
+
+[mode]
+normal_main = { fg = "green", bg = "#1b533e", bold = true }
+normal_alt = { fg = "black", bg = "#181b1e", bold = true }
+select_main = { fg = "magenta", bg = "#433f78", bold = true }
+select_alt = { fg = "black", bg = "#181b1e", bold = true }
+unset_main = { fg = "red", bg = "#6f303d", bold = true }
+unset_alt = { fg = "black", bg = "#181b1e", bold = true }
+
+[status]
+overall = { fg = "#9b9fa3", bg = "#181b1e" }
+sep_left = { open = "", close = "" }
+sep_right = { open = "", close = "" }
+perm_type = { fg = "blue" }
+perm_read = { fg = "yellow" }
+perm_write = { fg = "red" }
+perm_exec = { fg = "green" }
+perm_sep = { fg = "#9b9fa3" }
+progress_label = { bold = true }
+progress_normal = { fg = "green", bg = "#1b533e" }
+progress_error = { fg = "red", bg = "#6f303d" }
+
+[which]
+border = { fg = "#0b0e10" }
+cand = { fg = "magenta" }
+rest = { fg = "black" }
+desc = { fg = "#9b9fa3" }
+separator = " – "
+separator_style = { fg = "black" }
+
+[confirm]
+border = { fg = "#0b0e10" }
+title = { fg = "yellow", bold = true }
+body = { fg = "#9b9fa3" }
+list = { fg = "#9b9fa3" }
+btn_yes = { fg = "magenta", bold = true }
+btn_no = { fg = "black", bold = true }
+
+[spot]
+border = { fg = "#0b0e10" }
+title = { fg = "yellow", bold = true }
+tbl_col = { fg = "blue" }
+tbl_cell = { fg = "black", bg = "#181b1e" }
+
+[notify]
+title_info = { fg = "blue", bold = true }
+title_warn = { fg = "yellow", bold = true }
+title_error = { fg = "red", bold = true }
+
+[pick]
+border = { fg = "#0b0e10" }
+active = { fg = "magenta", bg = "#433f78", bold = true }
+inactive = { fg = "#9b9fa3" }
+
+[input]
+border = { fg = "#0b0e10" }
+title = { fg = "yellow", bold = true }
+value = { fg = "#9b9fa3" }
+selected = { bg = "#181b1e" }
+
+[cmp]
+border = { fg = "#0b0e10" }
+active = { fg = "magenta", bg = "#433f78", bold = true }
+inactive = { fg = "#9b9fa3" }
+icon_folder = ""
+icon_file = "󰈚"
+icon_command = ""
+
+[tasks]
+border = { fg = "#0b0e10" }
+title = { fg = "yellow", bold = true }
+hovered = { fg = "black", bg = "#181b1e" }
+
+[help]
+border = { fg = "#0b0e10" }
+chord = { fg = "magenta" }
+action = { fg = "#9b9fa3" }
+hovered = { bg = "#181b1e" }
+
+[filetype]
+rules = [
+	{ mime = "image/*", fg = "yellow" },
+	{ mime = "{audio,video}/*", fg = "magenta" },
+	{ mime = "inode/empty", fg = "cyan" },
+	{ url = "*", is = "orphan", fg = "red" },
+	{ url = "*/", is = "hidden", fg = "black" },
+	{ url = "*/", fg = "blue" },
+]
+
+[icon]
+prepend_dirs = [
+	{ name = ".config", text = "", fg = "black" },
+	{ name = ".git", text = "", fg = "black" },
+	{ name = ".github", text = "", fg = "black" },
+	{ name = ".npm", text = "", fg = "black" },
+]
+prepend_conds = [
+	{ if = "hidden & dir", text = "", fg = "black" },
+]

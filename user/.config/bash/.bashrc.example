@@ -1,0 +1,20 @@
+# SETUP: Configure interactive shell options
+shopt -s cdspell checkwinsize dirspell extglob globstar histappend no_empty_cmd_completion nocaseglob
+
+# SETUP: Define command safety aliases
+alias rm='rm -I'
+alias cp='cp -i'
+alias mv='mv -i'
+
+# SETUP: Define colorized utility aliases
+alias ll='ls -lha'
+
+# SETUP: Define directory traversal helper
+cd() {
+	case "${1:-}" in
+	...) builtin cd ../.. ;;
+	....) builtin cd ../../.. ;;
+	.....) builtin cd ../../../.. ;;
+	*) builtin cd "$@" ;;
+	esac
+}

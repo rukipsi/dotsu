@@ -1,4 +1,4 @@
--- REF: https://wiki.hypr.land/Configuring/
+-- REF: https://wiki.hypr.land/configuring/
 
 -- SETUP: Configure monitor output
 hl.monitor({
@@ -8,83 +8,93 @@ hl.monitor({
 	scale = "1.5",
 })
 
--- SETUP: Define utility and background pairs
-local anime = { "seanime", "foot" }
-local launcher = { "hyprlauncher", "" }
-local picker = { "hyprpicker", "" }
-local torrent = { "qbittorrent", "org.qbittorrent.qBittorrent" }
-local wine = { "", "explorer.exe" }
+-- SETUP: Define workspace applications: { key, cmd, workspace, class }
+local apps = {
+	{ "B", "blender", "5", "(?i).*blender.*" },
+	{ "C", "clip-studio-paint", "2", "clip-studio(-paint)?" },
+	{ "F", "fl-studio", "4", "fl-studio" },
+	{ "R", "zen-browser", "1", "(?i).*(zen-browser|zen_browser|app\\.zen|^zen$).*" },
+	{ "S", "code", "3", "(?i).*(code|code-oss).*" },
+}
 
--- SETUP: Define application pairs
-local anki = { "anki", "anki" }
-local blender = { "blender", "blender" }
-local browser = { "zen-browser", "zen" }
-local csp = { "clip-studio-paint", "explorer.exe" }
-local ide = { 'antigravity-ide --password-store="gnome-libsecret"', "antigravity-ide" }
-local terminal = { "foot", "foot" }
-local yazi = { terminal[1] .. " -o colors.alpha=1.0 yazi /data", "foot" }
+-- SETUP: Define special workspace toggles: { key, name, class }
+local specials = {
+	{ "A", "anki", "(?i).*anki.*" },
+	{ "D", "discord", "(?i).*discord.*" },
+	{ "N", "notion", "(?i).*notion.*" },
+	{ "O", "obsidian", "(?i).*obsidian.*" },
+	{ "V", "video", "(?i).*mpv.*" },
+	{ "X", "tuxbox", "(?i).*tuxbox.*" },
+	{ "SHIFT + T", "console", "console" },
+}
 
--- SETUP: Define special workspace pairs
-local discord = { "discord", "discord" }
-local notion = { "notion-app", "notion" }
-local obsidian = { "obsidian", "obsidian" }
-local pass = { "proton-pass", "Proton Pass" }
-local spotify = { "spotify", "Spotify" }
-local tuxbox = { "tuxbox-gui", "tuxbox-gui" }
-local video = { "mpv", "mpv" }
-
+-- UI: Register workspace applications
 local mainMod = "SUPER"
 
--- SETUP: Initialize environment and background services
+for _, app in ipairs(apps) do
+	if app[1] then hl.bind(mainMod .. " + " .. app[1], hl.dsp.exec_cmd(app[2])) end
+	if app[3] then hl.window_rule({ match = { class = app[4] }, workspace = app[3] }) end
+end
+
+-- UI: Register special workspaces
+for _, sp in ipairs(specials) do
+	hl.bind(mainMod .. " + " .. sp[1], hl.dsp.workspace.toggle_special(sp[2]))
+	hl.window_rule({ match = { class = sp[3] or sp[2] }, workspace = "special:" .. sp[2] })
+end
+
+-- UI: Float system dialogs and file pickers
+hl.window_rule({ match = { class = "(?i).*(portal|polkit|dialog).*" }, float = true })
+hl.window_rule({ match = { title = "(?i)^(open|save|select).*" }, float = true })
+
+-- SETUP: Launch background services on startup
 hl.on("hyprland.start", function()
-	-- SETUP: Start background services
-	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GTK_THEME=Adwaita:dark")
-	hl.exec_cmd("killall -9 xdg-desktop-portal-gtk xdg-desktop-portal")
-	hl.exec_cmd("gnome-keyring-daemon --start --components=secrets")
-	hl.exec_cmd(launcher[1] .. " -d")
 	hl.exec_cmd("openrgb --profile active --startminimized")
 	hl.exec_cmd("pw-loopback --playback-props='media.class=Audio/Source node.name=vmic_fake node.description=\"Void\"'")
-
-	-- IO: Load persistent applications
-	hl.exec_cmd(torrent[1])
-	hl.exec_cmd(anime[1])
 end)
 
--- UI: Bind application and workspace shortcuts
-hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd(launcher[1]))
-hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(picker[1]))
+-- LOGIC: Fullscreen single tiled windows dynamically
+local ws_tiled, split_moved = {}, {}
+local function fs(act, w) hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen", action = act, window = "address:" .. w.address })) end
 
-hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser[1]))
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(yazi[1]))
-hl.bind(mainMod .. " + I", hl.dsp.exec_cmd(ide[1]))
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(blender[1]))
-hl.bind(mainMod .. " + W", hl.dsp.exec_cmd(csp[1]))
+local function check_ws(ws_id, ev, leaving)
+	ws_id = ws_id or (hl.get_active_workspace() or {}).id
+	if not ws_id or ws_id < 0 then return end
 
-hl.bind(mainMod .. " + A", hl.dsp.workspace.toggle_special(anki[2]))
-hl.bind(mainMod .. " + D", hl.dsp.workspace.toggle_special(discord[2]))
-hl.bind(mainMod .. " + G", hl.dsp.workspace.toggle_special(tuxbox[2]))
-hl.bind(mainMod .. " + N", hl.dsp.workspace.toggle_special(notion[2]))
-hl.bind(mainMod .. " + O", hl.dsp.workspace.toggle_special(obsidian[2]))
-hl.bind(mainMod .. " + P", hl.dsp.workspace.toggle_special(pass[2]))
-hl.bind(mainMod .. " + S", hl.dsp.workspace.toggle_special(spotify[2]))
-hl.bind(mainMod .. " + V", hl.dsp.workspace.toggle_special(video[2]))
+	local tiled, lone, fs_active = 0, nil, {}
+	for _, win in ipairs(hl.get_windows() or {}) do
+		if win.workspace and win.workspace.id == ws_id and not win.floating then
+			if not (leaving and (win == leaving or win.address == leaving.address)) then
+				tiled = tiled + 1
+				lone = win
+			end
+			if win.fullscreen and win.fullscreen ~= 0 then fs_active[#fs_active + 1] = win end
+		end
+	end
 
-hl.unbind("Print")
-hl.bind("Print", hl.dsp.exec_cmd([[if [ -d /data/SCREENSHOTS ]; then grim /data/SCREENSHOTS/screenshot_$(date +%F_%T).png; else mkdir -p ~/Pictures/Screenshots && grim ~/Pictures/Screenshots/screenshot_$(date +%F_%T).png; fi]]))
+	local prev = ws_tiled[ws_id] or 0
+	local is_foot = lone and (lone.class or ""):lower():find("^foot") ~= nil
+	local from_split = lone and split_moved[lone.address]
+	if from_split then split_moved[lone.address] = nil end
+	if ev == "move" and prev > 1 and leaving then split_moved[leaving.address] = true end
+	ws_tiled[ws_id] = tiled
 
--- UI: Bind applications to workspaces
-hl.window_rule({ match = { class = browser[2] }, workspace = "1" })
-hl.window_rule({ match = { class = csp[2] }, workspace = "2" })
-hl.window_rule({ match = { class = ide[2] }, workspace = "3" })
+	if tiled == 1 and not is_foot and (ev == "open" or from_split or prev > 1) then
+		if not (lone.fullscreen and lone.fullscreen ~= 0) then fs("set", lone) end
+	elseif tiled > 1 or is_foot then
+		for _, win in ipairs(fs_active) do
+			fs("unset", win)
+		end
+	end
+end
 
-hl.window_rule({ match = { class = anki[2] }, workspace = "special:" .. anki[2] })
-hl.window_rule({ match = { class = discord[2] }, workspace = "special:" .. discord[2] })
-hl.window_rule({ match = { class = notion[2] }, workspace = "special:" .. notion[2] })
-hl.window_rule({ match = { class = obsidian[2] }, workspace = "special:" .. obsidian[2] })
-hl.window_rule({ match = { class = pass[2] }, workspace = "special:" .. pass[2] })
-hl.window_rule({ match = { class = spotify[2] }, workspace = "special:" .. spotify[2] })
-hl.window_rule({ match = { class = tuxbox[2] }, workspace = "special:" .. tuxbox[2] })
-hl.window_rule({ match = { class = video[2] }, workspace = "special:" .. video[2] })
+hl.on("window.open", function(w) return w and not w.floating and check_ws(w.workspace and w.workspace.id, "open") end)
+hl.on("window.close", function(w)
+	if not w then return end
+	if w.address then split_moved[w.address] = nil end
+	if not w.floating then check_ws(w.workspace and w.workspace.id, "close", w) end
+end)
+hl.on("window.move_to_workspace", function(w) return w and not w.floating and check_ws(nil, "move", w) end)
+hl.on("workspace.active", function(ws) check_ws(ws and ws.id, "workspace") end)
 
-hl.window_rule({ match = { class = torrent[2] }, workspace = "special silent" })
-hl.window_rule({ match = { class = wine[2], title = "^Wine Desktop$" }, workspace = "special silent" })
+-- SETUP: Import modular setup configurations
+pcall(require, "./user/setup/*")

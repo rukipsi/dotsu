@@ -1,0 +1,6 @@
+[Unit]
+Description=Automated Drive Backup Service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/backup

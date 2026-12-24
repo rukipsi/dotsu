@@ -1,7 +1,7 @@
-# REF: https://wiki.hypr.land/Hypr-Ecosystem/hyprpaper/
+# REF: https://wiki.hypr.land/hypr-ecosystem/user/hyprpaper/
 
 wallpaper {
-	monitor = 
+	monitor =
 	path = ~/.config/wallpapers/wallpaper.jpg
 	fit_mode = cover
 }

@@ -1,0 +1,2 @@
+# SETUP: Ignore local repository scratch workspace
+/.exclude/

@@ -1,12 +1,14 @@
-# SETUP: Ignore build artifacts
-target/
-
-# SETUP: Exclude root assets
+# SETUP: Exclude assets
 root/.local/
-
-# SETUP: Exclude user assets
 user/.config/wallpapers/
-user/patches/
+
+# SETUP: Define bash shadowing rules
+user/.config/bash/*
+!user/.config/bash/*.example
+
+# SETUP: Define fnott shadowing rules
+user/.config/fnott/*
+!user/.config/fnott/*.example
 
 # SETUP: Define foot shadowing rules
 user/.config/foot/*
