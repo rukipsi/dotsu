@@ -40,15 +40,20 @@ mkdir -p "${WORKSPACE_DIRS[@]/#/$HOME/}" "$HOME/.local/share/documents"
 ln -sf "$DOTSU_DIR/user/setup/xdg/config/user-dirs.dirs" "$HOME/.config/user-dirs.dirs"
 ln -sf "$DOTSU_DIR/user/setup/xdg/config/npmrc" "$HOME/.config/npm/npmrc"
 
+# IO: Clear previously managed desktop entries
+hidden_entry=$'[Desktop Entry]\nType=Application\nNoDisplay=true'
+for file in "$HOME/.local/share/applications/"*.desktop; do
+	[[ -f "$file" ]] || continue
+	if [[ "$(<"$file")" == "$hidden_entry" ]]; then
+		rm -f "$file"
+	fi
+done
+
 # IO: Suppress unwanted desktop entries
 if [[ -f "$DOTSU_DIR/user/setup/xdg/config/hidden-apps.conf" ]]; then
 	while IFS= read -r app || [[ -n "$app" ]]; do
 		[[ -z "$app" || "$app" =~ ^[[:space:]]*# ]] && continue
-		cat >"$HOME/.local/share/applications/$app" <<-EOF
-			[Desktop Entry]
-			Type=Application
-			NoDisplay=true
-		EOF
+		printf '%s\n' "$hidden_entry" >"$HOME/.local/share/applications/$app"
 	done <"$DOTSU_DIR/user/setup/xdg/config/hidden-apps.conf"
 fi
 
