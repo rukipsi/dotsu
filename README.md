@@ -80,7 +80,6 @@ This project uses a `root` + `user` architecture:
    - `user/.config/hypr/hyprpaper.conf`: Wallpaper settings.
 
 4. Run optional setup components from `~/.config/dotsu/user/setup/`:
-   - `anime/install.sh`: Anime streaming and torrent stack.
    - `backup/install.sh`: Automated backup daemon and udev rules.
    - `git/install.sh`: Global Git profile, SSH key, and commit hooks.
    - `ime/install.sh`: Japanese Fcitx5 Mozc input method.
