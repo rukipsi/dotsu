@@ -41,13 +41,14 @@ prompt_confirm() {
 }
 
 prompt_select() {
-	local count="$1" label="$2" callback="$3"
+	local count="$1" label="$2" callback="$3" default="${4:-q}"
 	local selection item i
+	declare -A picked=()
 
-	prompt_text selection "$label (e.g. 1 2, 'a' for all, 'q' to quit)"
+	prompt_text selection "$label (e.g. 1 2, 'a' for all, 'q' to quit) [$default]"
 
-	case "${selection:-q}" in
-	[Qq] | "")
+	case "${selection:-$default}" in
+	[Qq])
 		log_info "Operation canceled"
 		;;
 	[Aa] | "all")
@@ -56,8 +57,10 @@ prompt_select() {
 		done
 		;;
 	*)
-		for item in $selection; do
+		for item in ${selection//,/ }; do
 			if [[ "$item" =~ ^[0-9]+$ ]] && ((item >= 1 && item <= count)); then
+				[[ -v picked["$item"] ]] && continue
+				picked["$item"]=1
 				"$callback" "$item"
 			else
 				log_warn "Ignoring invalid selection: $item"

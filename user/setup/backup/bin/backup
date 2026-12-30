@@ -1,20 +1,98 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# SETUP: Import shared utilities
+# SETUP: Import shared utilities and parameters
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../../lib/utils.sh"
 
-# SETUP: Define configurable parameters
 readonly LABEL="BACKUP"
 readonly MOUNT_DIR="/mnt/backup"
+readonly STAGE_DIR="${HOME:-}/BACKUP"
 readonly -a BACKUP_DIRS=("ASSETS" "DOCUMENTS" "DOWNLOADS" "INBOX" "OBSIDIAN" "PROJECTS" "SCREENSHOTS" "SKILLS" "WORK")
 
-# LOGIC: Execute worker routine inside terminal session
-if [ "${1:-}" = "--worker" ]; then
-	log_info "Synchronizing directories for $HOSTNAME..."
+SCAN_DIR=""
+declare -A SCAN_PIDS=()
 
-	# SETUP: Separate existing and missing directories
-	src_dirs=()
+# IO: Record which machine last updated a host backup on drive
+mark_state() {
+	mkdir -p "$MOUNT_DIR/.state"
+	printf '%s\n' "$HOSTNAME" >"$MOUNT_DIR/.state/$1"
+}
+
+# IO: Stream rsync output with formatted progress
+run_rsync() {
+	local rc=0
+	rsync -ah --outbuf=N --info=progress2 "$@" |
+		gawk 'BEGIN { RS = "\r|\n" }
+		{
+			sub(/^ +/, "")
+			if ($0 != "") printf "       %s\033[K%s", $0, RT
+			fflush()
+		}' || rc=$?
+	return "$rc"
+}
+
+# UI: Send desktop notification when inside Wayland session
+notify() {
+	local urgency="${1:-normal}" body="$2"
+	if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v notify-send &>/dev/null; then
+		notify-send -u "$urgency" -i drive-harddisk "Automated Backup" "$body" 2>/dev/null || true
+	fi
+}
+
+# LOG: Emit final sync status and desktop notification
+finish_sync() {
+	local rc="$1" ok_msg="$2" err_msg="$3"
+	if ((rc == 0)); then
+		log_success "$ok_msg"
+		notify "normal" "$ok_msg"
+	else
+		log_error "$err_msg (exit $rc)"
+		notify "critical" "$err_msg (exit $rc)"
+	fi
+	printf "\n"
+	return "$rc"
+}
+
+# LOGIC: Clean up background host scan processes and temporary directory
+cleanup_scan() {
+	if ((${#SCAN_PIDS[@]} > 0)); then
+		kill "${SCAN_PIDS[@]}" 2>/dev/null || true
+		wait "${SCAN_PIDS[@]}" 2>/dev/null || true
+		SCAN_PIDS=()
+	fi
+	[[ -z "$SCAN_DIR" ]] || rm -rf "$SCAN_DIR"
+	SCAN_DIR=""
+}
+
+# LOGIC: Pre-scan other hosts in background while Phase 1 runs
+start_host_scan() {
+	SCAN_DIR="$(mktemp -d)"
+	trap cleanup_scan EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+
+	local d name local_dir
+	shopt -s nullglob
+	for d in "$MOUNT_DIR/"*/; do
+		name="${d%/}"
+		name="${name##*/}"
+		[[ "$name" == "$HOSTNAME" || "$name" == "lost+found" || "$name" == .* ]] && continue
+		local_dir="$STAGE_DIR/$name"
+		[[ -d "$local_dir" ]] || continue
+
+		(
+			[[ -z "$(rsync -an --no-o --no-g --delete --itemize-changes "$local_dir/" "$MOUNT_DIR/$name/" 2>/dev/null || true)" ]] || : >"$SCAN_DIR/$name"
+		) &
+		SCAN_PIDS["$name"]=$!
+	done
+	shopt -u nullglob
+}
+
+# LOGIC: Push local BACKUP_DIRS to drive
+action_backup() {
+	log_info "Backing up $HOSTNAME (local -> drive)..."
+	local -a src_dirs=()
+	local d rc=0
 	for d in "${BACKUP_DIRS[@]}"; do
 		if [[ -d "$HOME/$d" ]]; then
 			src_dirs+=("$HOME/$d")
@@ -23,41 +101,232 @@ if [ "${1:-}" = "--worker" ]; then
 		fi
 	done
 
-	# IO: Sync personal directories with real-time progress
-	if (( ${#src_dirs[@]} == 0 )); then
+	if ((${#src_dirs[@]} == 0)); then
 		log_error "No valid backup directories found"
-		notify-send -u critical -i drive-harddisk "Automated Backup" "Backup failed (no source directories found)" 2>/dev/null || true
-	else
-		rc=0
-		rsync -ah --delete --outbuf=N --info=progress2 "${src_dirs[@]}" "$MOUNT_DIR/$HOSTNAME/" |
-			gawk 'BEGIN { RS = "\r|\n" }
-			{
-				sub(/^ +/, "")
-				if ($0 != "") printf "       %s\033[K%s", $0, RT
-				fflush()
-			}' || rc=$?
-		sync
-
-		# LOG: Print completion status and notify desktop
-		if [[ "$rc" -eq 0 ]]; then
-			log_success "Backup completed successfully"
-			notify-send -i drive-harddisk "Automated Backup" "Backup complete, unmounting drive in 10m..." 2>/dev/null || true
-		else
-			log_error "Backup failed (rsync exited with status $rc)"
-			notify-send -u critical -i drive-harddisk "Automated Backup" "Backup failed (exit $rc)" 2>/dev/null || true
-		fi
+		printf "\n"
+		notify "critical" "Backup failed (no source directories found)"
+		return 1
 	fi
 
-	# UI: Prompt for disk unmount with 10-minute timeout
+	mkdir -p "$MOUNT_DIR/$HOSTNAME"
+	run_rsync --delete "${src_dirs[@]}" "$MOUNT_DIR/$HOSTNAME/" || rc=$?
+	sync
+	((rc != 0)) || mark_state "$HOSTNAME"
+	finish_sync "$rc" "Backup completed successfully" "Backup failed"
+}
+
+# LOGIC: Restore drive BACKUP_DIRS back to local $HOME
+action_restore() {
+	local src_root="$MOUNT_DIR/$HOSTNAME"
+	[[ -d "$src_root" ]] || {
+		log_error "No backup found at $src_root"
+		printf "\n"
+		return 1
+	}
+
+	local d rc=0 synced=0
+	for d in "${BACKUP_DIRS[@]}"; do
+		[[ -d "$src_root/$d" ]] || continue
+		log_info "Restoring $d..."
+		mkdir -p "$HOME/$d"
+		run_rsync --delete "$src_root/$d/" "$HOME/$d/" || rc=$?
+		synced=1
+	done
+	sync
+
+	((synced > 0)) || {
+		log_warn "No matching backup directories found in $src_root"
+		printf "\n"
+		return 1
+	}
+	((rc != 0)) || mark_state "$HOSTNAME"
+	finish_sync "$rc" "Restore completed successfully" "Restore failed"
+}
+
+# LOGIC: Sync another host's backup between drive and ~/BACKUP/<host>
+action_stage() {
+	local op="$1" host="$2" src dst ok_msg
+	if [[ "$op" == "fetch" ]]; then
+		src="$MOUNT_DIR/$host"
+		dst="$STAGE_DIR/$host"
+		log_info "Fetching $host (drive -> ~/BACKUP/$host)..."
+		ok_msg="Fetched $host successfully"
+	else
+		src="$STAGE_DIR/$host"
+		dst="$MOUNT_DIR/$host"
+		log_info "Uploading $host (~/BACKUP/$host -> drive)..."
+		ok_msg="Uploaded $host to drive successfully"
+	fi
+
+	mkdir -p "$dst"
+	local rc=0
+	run_rsync --delete "$src/" "$dst/" || rc=$?
+	if [[ "$op" == "upload" ]]; then
+		sync
+		((rc != 0)) || mark_state "$host"
+	fi
+	finish_sync "$rc" "$ok_msg" "${op^} failed for $host"
+}
+
+# LOGIC: Offer Fetch/Upload for other hosts when differences exist
+sync_other_hosts() {
+	declare -A seen=()
+	local -a other_hosts=() unfetched=()
+	local d name
+
+	shopt -s nullglob
+	for d in "$MOUNT_DIR/"*/ "$STAGE_DIR/"*/; do
+		name="${d%/}"
+		name="${name##*/}"
+		[[ "$name" == "$HOSTNAME" || "$name" == "lost+found" || "$name" == .* ]] && continue
+		[[ -v seen["$name"] ]] && continue
+		seen["$name"]=1
+		other_hosts+=("$name")
+	done
+	shopt -u nullglob
+
+	if ((${#other_hosts[@]} == 0)); then
+		cleanup_scan
+		return 0
+	fi
+
+	local host drive_dir local_dir choice op1
+	for host in "${other_hosts[@]}"; do
+		drive_dir="$MOUNT_DIR/$host"
+		local_dir="$STAGE_DIR/$host"
+
+		if [[ ! -d "$local_dir" ]]; then
+			unfetched+=("$host")
+			continue
+		fi
+
+		if [[ -d "$drive_dir" ]]; then
+			if [[ -v SCAN_PIDS["$host"] ]]; then
+				wait "${SCAN_PIDS[$host]}" 2>/dev/null || true
+				unset 'SCAN_PIDS["$host"]'
+				[[ -e "$SCAN_DIR/$host" ]] || continue
+			elif [[ -z "$(rsync -an --no-o --no-g --delete --itemize-changes "$local_dir/" "$drive_dir/" 2>/dev/null || true)" ]]; then
+				continue
+			fi
+			op1="fetch"
+			log_info "Changes detected for $host:"
+			printf "       1) fetch  (drive -> ~/BACKUP/%s)\n" "$host"
+			printf "       2) upload (~/BACKUP/%s -> drive)\n" "$host"
+		else
+			op1="upload"
+			log_info "Local backup for $host not found on drive:"
+			printf "       1) upload (~/BACKUP/%s -> drive)\n" "$host"
+		fi
+
+		printf "       q) quit / skip\n"
+		choice=""
+		prompt_text choice "Select action [q]"
+		case "${choice:-q}" in
+		1) action_stage "$op1" "$host" || true ;;
+		2)
+			if [[ "$op1" == "fetch" ]]; then
+				action_stage "upload" "$host" || true
+			else
+				log_warn "Invalid selection: $choice"
+				printf "\n"
+			fi
+			;;
+		[Qq]) printf "\n" ;;
+		*) log_warn "Invalid selection: $choice"; printf "\n" ;;
+		esac
+	done
+
+	cleanup_scan
+	((${#unfetched[@]} > 0)) || return 0
+
+	log_info "Fetch other hosts from drive:"
+	local i
+	for i in "${!unfetched[@]}"; do
+		printf "       %d) %s\n" "$((i + 1))" "${unfetched[$i]}"
+	done
+	if ((${#unfetched[@]} > 1)); then
+		printf "       a) all\n"
+		printf "       q) quit / skip\n"
+		local ran=0
+		fetch_unfetched() { ran=1; action_stage "fetch" "${unfetched[$(( $1 - 1 ))]}" || true; }
+		prompt_select "${#unfetched[@]}" "Select hosts" fetch_unfetched
+		unset -f fetch_unfetched
+		((ran)) || printf "\n"
+	else
+		printf "       q) quit / skip\n"
+		choice=""
+		prompt_text choice "Select action [q]"
+		case "${choice:-q}" in
+		1) action_stage "fetch" "${unfetched[0]}" || true ;;
+		[Qq]) printf "\n" ;;
+		*) log_warn "Invalid selection: $choice"; printf "\n" ;;
+		esac
+	fi
+}
+
+# LOGIC: Execute state-aware worker routine
+run_worker() {
+	[[ -n "${HOME:-}" ]] || {
+		log_error "HOME is not set"
+		exit 1
+	}
+
+	start_host_scan
+
+	local mode="${1:-}" last_writer=""
+	[[ -r "$MOUNT_DIR/.state/$HOSTNAME" ]] && IFS= read -r last_writer <"$MOUNT_DIR/.state/$HOSTNAME" || true
+
+	# LOGIC: Phase 1 — Sync current host ($HOSTNAME <-> drive)
+	if [[ -n "$last_writer" && "$last_writer" != "$HOSTNAME" ]]; then
+		log_warn "Backup on drive for '$HOSTNAME' was updated by '$last_writer'"
+		if prompt_confirm "Restore drive -> ~/ (overwrites local files)?" "y"; then
+			action_restore || true
+		else
+			log_warn "Restore skipped (backup disabled to protect changes from $last_writer)"
+			printf "\n"
+		fi
+	else
+		log_info "Drive mounted at $MOUNT_DIR (host: $HOSTNAME)"
+		printf "       1) backup  (%s -> drive)\n" "$HOSTNAME"
+		printf "       2) restore (drive -> %s)\n" "$HOSTNAME"
+		printf "       q) quit / skip\n"
+
+		local choice=""
+		prompt_text choice "Select action [1]"
+		case "${choice:-1}" in
+		1) action_backup || true ;;
+		2) action_restore || true ;;
+		[Qq]) printf "\n" ;;
+		*) log_warn "Invalid selection: $choice"; printf "\n" ;;
+		esac
+	fi
+
+	# LOGIC: Phase 2 — Sync other hosts (~/BACKUP/<host> <-> drive)
+	sync_other_hosts
+
+	# UI: Prompt for unmount unless running manually against an existing mount
+	[[ "$mode" != "--manual" ]] || return 0
 	if prompt_confirm "Unmount drive? [Auto-unmount in 10m]" "y" 600; then
 		log_info "Unmounting $MOUNT_DIR..."
 		sleep 1
 		exit 0
-	else
-		log_info "Drive retained at $MOUNT_DIR"
-		sleep 1.5
-		exit 10
 	fi
+	log_info "Drive retained at $MOUNT_DIR"
+	sleep 1.5
+	exit 10
+}
+
+# LOGIC: Dispatch worker or allow manual execution if drive is already mounted
+if [[ "${1:-}" == "--worker" ]]; then
+	run_worker
+	exit 0
+elif [[ $EUID -ne 0 ]]; then
+	mountpoint -q "$MOUNT_DIR" || {
+		log_error "Drive is not mounted at $MOUNT_DIR (plug it in or run 'sudo backup')"
+		exit 1
+	}
+	run_worker --manual
+	exit 0
 fi
 
 # LOG: Print controller initialization
@@ -77,13 +346,11 @@ shopt -s nullglob
 sig=("${rt:-/nonexistent}"/hypr/*)
 shopt -u nullglob
 
-# LOGIC: Verify active Hyprland session
 if [[ -z "$sock_path" || ! -d "${sig[0]:-}" ]]; then
 	log_warn "No active Hyprland session detected, skipping backup"
 	exit 0
 fi
 
-# SETUP: Resolve user session environment
 usr="$(stat -c '%U' "$sock_path")"
 s_name="${sock_path##*/}"
 h_sig="${sig[0]##*/}"
@@ -100,15 +367,24 @@ done
 	exit 1
 }
 
-# IO: Mount backup partition
+# IO: Mount backup partition and recover from any stale mount
 mkdir -p "$MOUNT_DIR"
-mountpoint -q "$MOUNT_DIR" || mount "$dev" "$MOUNT_DIR"
-mkdir -p "$MOUNT_DIR/$HOSTNAME"
+real_dev="$(readlink -f "$dev")"
+if mountpoint -q "$MOUNT_DIR"; then
+	if [[ "$(findmnt -n -o SOURCE "$MOUNT_DIR" 2>/dev/null || true)" != "$real_dev" ]] || ! ls "$MOUNT_DIR" &>/dev/null; then
+		umount -l "$MOUNT_DIR" 2>/dev/null || true
+		mount "$dev" "$MOUNT_DIR"
+	fi
+else
+	mount "$dev" "$MOUNT_DIR"
+fi
+mkdir -p "$MOUNT_DIR/.state" "$MOUNT_DIR/$HOSTNAME"
+chown -R "$usr:$usr" "$MOUNT_DIR/.state"
 chown "$usr:$usr" "$MOUNT_DIR/$HOSTNAME"
 
 # IO: Launch foot terminal inside special workspace and await response
 set +e
-sudo -u "$usr" XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$s_name" HYPRLAND_INSTANCE_SIGNATURE="$h_sig" foot --app-id=console "$(readlink -f "${BASH_SOURCE[0]}")" --worker
+sudo -Hu "$usr" XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$s_name" HYPRLAND_INSTANCE_SIGNATURE="$h_sig" foot --app-id=console "$(readlink -f "${BASH_SOURCE[0]}")" --worker
 status=$?
 set -e
 
@@ -117,7 +393,7 @@ if [[ "$status" -ne 10 ]]; then
 	log_info "Unmounting $MOUNT_DIR..."
 	sync
 	umount "$MOUNT_DIR" || true
-	log_success "Drive safely unmounted"
+	log_success "Drive unmounted successfully"
 else
 	log_info "Drive retained at $MOUNT_DIR"
 fi
