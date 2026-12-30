@@ -112,7 +112,7 @@ trash_restore() {
 	prompt_select "${#info_files[@]}" "Select items to restore" restore_item
 	unset -f restore_item
 
-	[[ $restored_count -gt 0 ]] && log_success "Trash restoration completed"
+	((restored_count == 0)) || log_success "Trash restoration completed"
 }
 
 # LOGIC: Purge and recreate trash directory structure
