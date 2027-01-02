@@ -8,6 +8,13 @@ hl.monitor({
 	scale = "1.5",
 })
 
+-- SETUP: Use hardware cursors to exclude pointer from screencopy
+hl.config({
+	cursor = {
+		no_hardware_cursors = false,
+	},
+})
+
 -- SETUP: Define workspace applications: { key, cmd, workspace, class }
 local apps = {
 	{ "B", "blender", "5", "(?i).*blender.*" },

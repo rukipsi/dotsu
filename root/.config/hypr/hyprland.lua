@@ -146,7 +146,7 @@ hl.bind(mainMod .. " + E", hl.dsp.exec_cmd("foot -o colors-dark.alpha=1.0 -o col
 hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd("hyprlauncher"))
 hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("hyprpicker -a"))
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exec_cmd("hyprshutdown"))
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd('hyprpicker -r -z & p=$!; sleep 0.1; g="$(slurp)"; kill $p 2>/dev/null; [ -n "$g" ] && grim -g "$g" - | wl-copy'))
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd('pkill -x slurp && exit; hyprpicker -r -z & sleep 0.1; g=$(slurp) && grim -l 1 -g "$g" - | wl-copy; kill $! 2>/dev/null'))
 hl.bind("Print", hl.dsp.exec_cmd('d=~/SCREENSHOTS; [ -d "$d" ] || d=~/Pictures/Screenshots; mkdir -p "$d" && grim "$d/screenshot_$(date +%F_%T).png"'))
 
 hl.bind(mainMod .. " + left", hl.dsp.focus({ direction = "left" }))
