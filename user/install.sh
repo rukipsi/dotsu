@@ -8,11 +8,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/utils.sh"
 deny_root
 
 # IO: Install user pacman packages
-mapfile -t user_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/user/packages/pkglist.txt")
+mapfile -t user_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/user/packages/pacman.txt")
 ((${#user_pkgs[@]} == 0)) || await "Installing user pacman packages" sudo pacman -S --needed --noconfirm "${user_pkgs[@]}"
 
 # IO: Install user AUR packages
-mapfile -t aur_user_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/user/packages/aur-pkglist.txt")
+mapfile -t aur_user_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/user/packages/aur.txt")
 ((${#aur_user_pkgs[@]} == 0)) || await "Installing user AUR packages" paru -S --needed --noconfirm "${aur_user_pkgs[@]}"
 
 # IO: Download user assets from latest GitHub release

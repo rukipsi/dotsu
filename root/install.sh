@@ -7,6 +7,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/utils.sh"
 # LOGIC: Prevent execution as the root user
 deny_root
 
+# SETUP: Authenticate sudo upfront
+sudo -v
+
 # LOGIC: Verify active internet connection
 if ! ping -c 1 -W 3 archlinux.org &>/dev/null; then
 	log_error "No internet connection detected"
@@ -18,7 +21,6 @@ await "Updating system packages" sudo pacman -Syu --needed --noconfirm base-deve
 
 # IO: Bootstrap paru AUR helper
 if ! command -v paru &>/dev/null; then
-	sudo -v
 	await "Installing paru (AUR helper)" bash -c '
 		tmp_dir="$(mktemp -d)"
 		trap '\''rm -rf -- "$tmp_dir"'\'' EXIT
@@ -29,8 +31,12 @@ if ! command -v paru &>/dev/null; then
 fi
 
 # IO: Install pacman packages
-mapfile -t root_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/root/packages/pkglist.txt")
+mapfile -t root_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/root/packages/pacman.txt")
 ((${#root_pkgs[@]} == 0)) || await "Installing root pacman packages" sudo pacman -S --needed --noconfirm "${root_pkgs[@]}"
+
+# IO: Install AUR packages
+mapfile -t aur_root_pkgs < <(grep -vE '^\s*#|^\s*$' "$DOTSU_DIR/root/packages/aur.txt")
+((${#aur_root_pkgs[@]} == 0)) || await "Installing root AUR packages" paru -S --needed --noconfirm "${aur_root_pkgs[@]}"
 
 # IO: Download root assets from latest GitHub release
 if [[ ! -d "$DOTSU_DIR/root/.local/share/icons/Bibata-Modern-Ice-Hypr" ]]; then
@@ -38,7 +44,7 @@ if [[ ! -d "$DOTSU_DIR/root/.local/share/icons/Bibata-Modern-Ice-Hypr" ]]; then
 fi
 
 # IO: Prepare target directories
-mkdir -p "$HOME/.config"/{bash/user,fnott/user,foot/user,hypr/user,yazi} "$HOME/.local/share/icons"
+mkdir -p "$HOME/.config"/{bash/user,fnott/user,fontconfig,foot/user,hypr/user,yazi} "$HOME/.local/share/icons"
 
 # IO: Create empty placeholders to prevent import errors
 touch "$HOME/.config/bash/user/.bash_profile"
@@ -52,6 +58,7 @@ touch "$HOME/.config/hypr/user/hyprpaper.conf"
 ln -sf "$DOTSU_DIR/root/.config/bash/.bash_profile" "$HOME/.config/bash/.bash_profile"
 ln -sf "$DOTSU_DIR/root/.config/bash/.bashrc" "$HOME/.config/bash/.bashrc"
 ln -sf "$DOTSU_DIR/root/.config/fnott/fnott.ini" "$HOME/.config/fnott/fnott.ini"
+ln -sf "$DOTSU_DIR/root/.config/fontconfig/fonts.conf" "$HOME/.config/fontconfig/fonts.conf"
 ln -sf "$DOTSU_DIR/root/.config/foot/foot.ini" "$HOME/.config/foot/foot.ini"
 ln -sf "$DOTSU_DIR/root/.config/hypr/hyprland.lua" "$HOME/.config/hypr/hyprland.lua"
 ln -sf "$DOTSU_DIR/root/.config/hypr/hyprpaper.conf" "$HOME/.config/hypr/hyprpaper.conf"

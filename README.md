@@ -11,15 +11,15 @@ This project uses a `root` + `user` architecture:
 
 ## Stack
 
-| Category         | Component                                                                                   |
-| :--------------- | :------------------------------------------------------------------------------------------ |
-| **Compositor**   | [Hyprland](https://hypr.land)                                                               |
-| **Terminal**     | [foot](https://codeberg.org/dnkl/foot)                                                      |
-| **Ecosystem**    | `hypr*` (cursor, launcher, paper, picker, polkitagent, shutdown)                            |
-| **File Manager** | [Yazi](https://github.com/sxyazi/yazi)                                                      |
-| **Notification** | [fnott](https://codeberg.org/dnkl/fnott)                                                    |
-| **Tools**        | `brightnessctl`, `grim`, `playerctl`, `slurp`, `wl-clipboard`, `xdg-desktop-portal-*`       |
-| **Font**         | [JetBrains Mono Nerd Font](https://www.nerdfonts.com), `noto-fonts-cjk`, `noto-fonts-emoji` |
+| Category         | Component                                                                             |
+| :--------------- | :------------------------------------------------------------------------------------ |
+| **Compositor**   | [Hyprland](https://hypr.land)                                                         |
+| **Terminal**     | [foot](https://codeberg.org/dnkl/foot)                                                |
+| **Ecosystem**    | `hypr*` (cursor, launcher, paper, picker, polkitagent, shutdown)                      |
+| **File Manager** | [Yazi](https://github.com/sxyazi/yazi)                                                |
+| **Notification** | [fnott](https://codeberg.org/dnkl/fnott)                                              |
+| **Tools**        | `brightnessctl`, `grim`, `playerctl`, `slurp`, `wl-clipboard`, `xdg-desktop-portal-*` |
+| **Fonts**        | `noto-fonts-emoji`, `ttf-jetbrains-mono-nerd`, `ttf-rounded-mgenplus`                 |
 
 ## Installation
 
@@ -61,7 +61,7 @@ This project uses a `root` + `user` architecture:
 ### Phase 3: Customization
 
 1. Edit package lists and assets in `user/`:
-   - `user/packages/pkglist.txt` & `aur-pkglist.txt`: Pacman and AUR package lists.
+   - `user/packages/pacman.txt` & `aur.txt`: Pacman and AUR package lists.
    - `user/.config/wallpapers/`: Personal wallpaper files.
 
 2. Apply your user configuration (if skipped in Phase 2):

@@ -10,7 +10,6 @@ hyprpicker
 hyprpolkitagent
 hyprshutdown
 nano
-noto-fonts-cjk
 noto-fonts-emoji
 openssh
 playerctl
