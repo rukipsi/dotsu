@@ -11,10 +11,17 @@ alias ll='ls -lha'
 
 # SETUP: Define directory traversal helper
 cd() {
+	local target=""
 	case "${1:-}" in
-	...) builtin cd ../.. ;;
-	....) builtin cd ../../.. ;;
-	.....) builtin cd ../../../.. ;;
-	*) builtin cd "$@" ;;
+	..) target=".." ;;
+	...) target="../.." ;;
+	....) target="../../.." ;;
+	.....) target="../../../.." ;;
+	*)
+		builtin cd "$@"
+		return
+		;;
 	esac
+	[[ -z "${2:-}" ]] || target+="/$2"
+	builtin cd "$target"
 }
